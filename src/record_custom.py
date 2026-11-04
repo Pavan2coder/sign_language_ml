@@ -554,6 +554,9 @@ def save_recording(
     """
     Save landmark sequence as compressed NumPy archive and update registry CSV.
     """
+    if not frames:
+        raise ValueError("Cannot save empty recording with 0 frames.")
+
     output_dir.mkdir(parents=True, exist_ok=True)
     timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
     safe_label = "".join(c for c in label if c.isalnum() or c in ("_", "-"))
