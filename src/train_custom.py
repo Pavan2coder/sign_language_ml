@@ -74,32 +74,123 @@ logger = logging.getLogger("train_custom")
 
 # ── Dataset Loading & Validation ──────────────────────────────────────────────
 
+def validate_landmark_archive(
+    npz_path: Path,
+) -> Tuple[bool, str, Optional[np.ndarray], Optional[Dict[str, Any]]]:
+    """
+    Validate a custom landmark .npz archive before ingestion or preprocessing.
+
+    Checks:
+    1. Archive can be read via np.load without error.
+    2. Archive contains 'landmarks' key (or fallback 'data' key).
+    3. Landmark array has ndim == 4, shape[1:] == (2, 21, 3), and shape[0] > 0.
+    4. Archive contains valid 'metadata_json'.
+
+    Returns:
+        (is_valid, reason, landmarks_array, metadata_dict)
+    """
+    try:
+        with np.load(npz_path, allow_pickle=False) as d:
+            key = "landmarks" if "landmarks" in d else ("data" if "data" in d else None)
+            if key is None:
+                return (
+                    False,
+                    f"Missing landmark array (expected key 'landmarks', found {list(d.keys())})",
+                    None,
+                    None,
+                )
+
+            raw_lms = d[key]
+            if not isinstance(raw_lms, np.ndarray):
+                return (
+                    False,
+                    f"Landmarks data is of type {type(raw_lms).__name__}, expected np.ndarray",
+                    None,
+                    None,
+                )
+
+            if raw_lms.ndim != 4:
+                return (
+                    False,
+                    f"Invalid landmark dimensions {raw_lms.shape} (ndim={raw_lms.ndim}); expected 4D array (F, {EXPECTED_LANDMARK_SHAPE[0]}, {EXPECTED_LANDMARK_SHAPE[1]}, {EXPECTED_LANDMARK_SHAPE[2]})",
+                    None,
+                    None,
+                )
+
+            if raw_lms.shape[1:] != EXPECTED_LANDMARK_SHAPE:
+                return (
+                    False,
+                    f"Invalid landmark shape {raw_lms.shape}; expected (F, {EXPECTED_LANDMARK_SHAPE[0]}, {EXPECTED_LANDMARK_SHAPE[1]}, {EXPECTED_LANDMARK_SHAPE[2]})",
+                    None,
+                    None,
+                )
+
+            if raw_lms.shape[0] == 0:
+                return (
+                    False,
+                    "Empty recording: landmark array contains 0 frames",
+                    None,
+                    None,
+                )
+
+            if "metadata_json" not in d:
+                return (
+                    False,
+                    "Missing 'metadata_json' in archive",
+                    None,
+                    None,
+                )
+
+            try:
+                meta = json.loads(str(d["metadata_json"]))
+            except Exception as e:
+                return (
+                    False,
+                    f"Malformed 'metadata_json': {e}",
+                    None,
+                    None,
+                )
+
+            return True, "PASSED", raw_lms.astype(np.float32), meta
+
+    except Exception as e:
+        return False, f"Failed to read archive: {e}", None, None
+
+
 def discover_custom_dataset(data_dir: Path) -> pd.DataFrame:
     """
     Scan data_dir for .npz custom recording files.
+    Validates each archive and skips malformed or empty recordings with a clear warning.
 
     Returns DataFrame with columns:
         file_path, label, signer, rep, frame_count
     """
     records = []
     npz_files = sorted(list(data_dir.glob("*.npz")))
+    valid_count = 0
+    skipped_count = 0
 
     for p in npz_files:
-        try:
-            with np.load(p, allow_pickle=False) as d:
-                if "landmarks" not in d or "metadata_json" not in d:
-                    logger.warning(f"Skipping malformed archive: {p.name}")
-                    continue
-                meta = json.loads(str(d["metadata_json"]))
-                records.append({
-                    "file_path": str(p),
-                    "label": meta.get("label", "Unknown"),
-                    "signer": meta.get("signer", "signer01"),
-                    "rep": meta.get("rep", 1),
-                    "frame_count": meta.get("frame_count", len(d["landmarks"])),
-                })
-        except Exception as e:
-            logger.warning(f"Error reading {p.name}: {e}")
+        is_valid, reason, lms, meta = validate_landmark_archive(p)
+        if not is_valid:
+            logger.warning(f"Skipping malformed or empty recording {p.name}: {reason}")
+            skipped_count += 1
+            continue
+
+        valid_count += 1
+        records.append({
+            "file_path": str(p),
+            "label": meta.get("label", "Unknown") if meta else "Unknown",
+            "signer": meta.get("signer", "signer01") if meta else "signer01",
+            "rep": meta.get("rep", 1) if meta else 1,
+            "frame_count": meta.get("frame_count", len(lms)) if meta and lms is not None else (len(lms) if lms is not None else 0),
+        })
+
+    if skipped_count > 0:
+        logger.info(
+            f"Dataset scan complete: {valid_count} valid recordings loaded, "
+            f"{skipped_count} skipped due to validation errors."
+        )
 
     df = pd.DataFrame(records)
     return df
