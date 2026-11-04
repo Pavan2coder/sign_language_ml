@@ -1,7 +1,23 @@
 # Sign Language ML — ISL500 Recognition
 
-A machine learning project for Indian Sign Language (ISL) recognition using
-MediaPipe hand landmark sequences and a PyTorch GRU classifier.
+Indian Sign Language (ISL) recognition from **MediaPipe hand-landmark sequences**
+using a **PyTorch GRU classifier**.
+
+- **ISL500 model** — 500 isolated signs, trained on the ISL-DATA landmark dataset.
+- **Custom model** — your own signs/phrases recorded from a webcam, trained separately.
+- **Hybrid recognizer** — arbitrates between both models.
+- **Serving** — FastAPI backend and a real-time webcam demo.
+
+## Results (ISL500, test set)
+
+From `reports/test_metrics.json` (best checkpoint, epoch 15, 17,256 test samples):
+
+| Metric | Value |
+|---|---|
+| Top-1 accuracy | **90.44%** |
+| Top-5 accuracy | **98.78%** |
+| Macro F1 | 0.903 |
+| Test loss | 0.3845 |
 
 ---
 
@@ -10,418 +26,140 @@ MediaPipe hand landmark sequences and a PyTorch GRU classifier.
 ```
 sign-lan/
 ├── data/
-│   └── processed/              # (empty — data lives in D:\ISL-DATA)
-├── models/
-│   └── checkpoints/
-│       ├── best_model.pt       # best validation checkpoint
-│       ├── latest_checkpoint.pt# resumable checkpoint (updated every epoch)
-│       └── label_to_id.json    # class-label mapping
-├── notebooks/                  # Jupyter exploration notebooks
+│   ├── processed/                # unused placeholder (ISL data lives in D:\ISL-DATA)
+│   └── custom_raw/               # webcam recordings (.npz) + custom_records.csv
+├── models/checkpoints/
+│   ├── best_model.pt             # best ISL500 checkpoint (by val loss)
+│   ├── latest_checkpoint.pt      # resumable checkpoint, updated every epoch
+│   ├── label_to_id.json          # ISL500 label → id
+│   ├── custom_model.pt           # custom-vocabulary model (after train_custom.py)
+│   └── custom_label_to_id.json   # custom label → id
+├── notebooks/
 ├── reports/
-│   ├── dataset_analysis.txt    # Step 1 verification report
-│   ├── training_history.csv    # per-epoch loss/accuracy log
-│   ├── evaluation_report.txt   # final test-set classification report
-│   └── confusion_matrix.npy    # confusion matrix (numpy array)
+│   ├── dataset_analysis.txt
+│   ├── training_history.csv
+│   ├── evaluation_report.txt
+│   ├── classification_report.csv
+│   ├── confusion_matrix.csv / .npy
+│   └── test_metrics.json
 ├── src/
-│   ├── config.py               # all paths and hyperparameters
-│   ├── dataset_analysis.py     # Step 1: dataset verification
-│   ├── data_loader.py          # Step 2: HDF5 lazy loader
-│   ├── preprocessing.py        # Step 3: normalise + pad/truncate
-│   ├── feature_extraction.py   # Step 4: PyTorch Dataset / DataLoader
-│   ├── train.py                # Step 5: GRU training loop
-│   └── evaluate.py             # Step 6: final test-set evaluation
-├── requirements.txt
-└── README.md
+│   ├── config.py                 # all paths and hyperparameters
+│   ├── dataset_analysis.py       # dataset verification
+│   ├── data_loader.py            # HDF5 / landmark file loading
+│   ├── preprocessing.py          # normalise + pad/truncate
+│   ├── feature_extraction.py     # PyTorch Dataset / DataLoader
+│   ├── train.py                  # ISL500 GRU training
+│   ├── evaluate.py               # ISL500 test-set evaluation
+│   ├── predict.py                # ISL500 inference (SignPredictor)
+│   ├── record_custom.py          # webcam recorder for custom signs
+│   ├── train_custom.py           # custom-vocabulary training
+│   ├── hybrid_predict.py         # ISL500 + custom arbitration (HybridSignPredictor)
+│   ├── api.py                    # FastAPI backend
+│   └── demo_webcam.py            # real-time webcam demo
+├── tests/
+│   ├── test_custom_pipeline.py
+│   └── test_tracking_and_capture.py
+├── pytest.ini
+└── requirements.txt
 ```
 
 ---
 
-## Hardware
-
-| Item | Detail |
-|---|---|
-| GPU | NVIDIA GeForce RTX 5050 Laptop GPU |
-| VRAM | 8 GB GDDR7 |
-| Architecture | Blackwell (sm_12.0) |
-| PyTorch | 2.11.0+cu128 |
-| CUDA runtime | 12.8 |
-| System RAM | 16 GB |
-
----
-
-## Dataset
+## Dataset (ISL500)
 
 | Item | Detail |
 |---|---|
 | Source | ISL-DATA MediaPipe landmarks |
-| Location | `D:\ISL-DATA\Landmarks\MediaPipe` |
+| Location | `D:\ISL-DATA\Landmarks\MediaPipe` (set `DATASET_ROOT` in `src/config.py`) |
 | Train mapping | `D:\ISL-DATA\MappingFiles\PersonDependentTrain.csv` |
 | Test mapping | `D:\ISL-DATA\MappingFiles\PersonDependentTest.csv` |
-| Train samples | 69,504 (after removing 3 header artefacts) |
+| Train samples | 69,504 (15% held out for validation) |
 | Test samples | 17,256 |
-| Classes | 500 ISL signs |
-| H5 shape | `(frames, 2, 21, 3)` — frames × hands × landmarks × coords |
-| Feature shape | `(150, 126)` after preprocessing |
+| Classes | 500 |
+| H5 shape | `(frames, 2, 21, 3)` — frames × hands × landmarks × xyz |
+| Model input | `(150, 126)` after preprocessing |
 
----
+### Preprocessing
+
+```
+(F, 2, 21, 3)  raw landmarks
+   ▼ remove_empty_frames()   drop frames where both hands are zero
+   ▼ normalize_landmarks()   wrist-centering + scale, per hand per frame
+   ▼ flatten_frames()        (F', 2, 21, 3) → (F', 126)
+   ▼ pad_or_truncate()       to 150 frames
+(150, 126)
+```
 
 ## Model
-
-**GRUClassifier**
 
 ```
 Input  : (batch, 150, 126)
 GRU    : 2 layers, hidden=256, dropout=0.3
 Head   : LayerNorm → Linear(256,256) → ReLU → Dropout → Linear(256,500)
-Output : (batch, 500) logits
-Params : 884,468
+Output : (batch, 500) logits      Params: 884,468
 ```
+
+The custom model uses the same design with `hidden=128` by default.
 
 ---
 
-## Quick start — Windows PowerShell
+## Setup (Windows PowerShell)
 
-### 1. Install PyTorch with CUDA 12.8 (RTX 5050)
+Developed on an RTX 5050 Laptop GPU (8 GB, CUDA 12.8). CPU also works, just slower.
 
 ```powershell
 pip install torch --index-url https://download.pytorch.org/whl/cu128
-```
-
-### 2. Install remaining dependencies
-
-```powershell
 pip install -r requirements.txt
+pip install python-multipart   # needed by the /predict/file upload endpoint
 ```
 
-### 3. Verify environment and CUDA
+Check the environment:
 
 ```powershell
 python src/train.py --check
 ```
 
-Expected output includes:
-```
-GPU          : NVIDIA GeForce RTX 5050 Laptop GPU
-VRAM         : 8.0 GB
-CUDA avail   : True
-Tensor test  : torch.Size([4, 150, 126]) on cuda:0  OK
-```
+---
 
-### 4. Run dataset analysis (Step 1)
+## ISL500 workflow
 
 ```powershell
-python src/dataset_analysis.py
+python src/dataset_analysis.py        # verify dataset → reports/dataset_analysis.txt
+python src/preprocessing.py           # preprocessing smoke test
+python src/train.py --smoke           # 2-epoch end-to-end GPU smoke test
+python src/train.py                   # full training (30 epochs, batch 32, lr 1e-3)
+python src/train.py --resume          # resume from latest_checkpoint.pt
+python src/evaluate.py                # final test-set evaluation (run after training)
+python src/predict.py --sample-index 5
 ```
 
-Output saved to `reports/dataset_analysis.txt`.
+`train.py` flags: `--epochs`, `--batch-size`, `--lr`, `--weight-decay`, `--check`, `--smoke`, `--resume`.
+`evaluate.py` flags: `--checkpoint`, `--batch-size`, `--smoke`.
+`predict.py` flags: `--checkpoint`, `--sample-index`, `--path <file.h5>`.
 
-### 5. Run preprocessing smoke test (Step 3)
+Training uses early stopping (patience 5). Checkpoints store model/optimizer/scheduler
+state, epoch, label map, config and RNG states, and are written atomically
+(temp file → rename) so an interrupted save never corrupts the previous one.
 
-```powershell
-python src/preprocessing.py
-```
-
-### 6. GPU smoke test — 2 epochs, 200 samples
-
-Verifies the full pipeline (data loading → GPU training → checkpointing)
-without waiting for a full training run.
-
-```powershell
-python src/train.py --smoke
-```
-
-Expected output:
-```
-Epoch   1/2  loss X.XXXX  acc X.X%  |  val_loss X.XXXX  val_acc X.X%  ...
-Epoch   2/2  ...
-Training complete.
-```
-
-### 7. Full training (30 epochs, batch 32)
-
-```powershell
-python src/train.py
-```
-
-With custom settings:
-
-```powershell
-python src/train.py --epochs 30 --batch-size 32 --lr 1e-3
-```
-
-### 8. Resume interrupted training
-
-If training is interrupted (Ctrl+C or power loss), resume from the last
-saved checkpoint:
-
-```powershell
-python src/train.py --resume
-```
-
-The script prints the resumed epoch and best validation loss, then
-continues from where it stopped.
-
-### 9. Final evaluation on test set
-
-Run **only after** full training is complete and you have selected the
-best model. The test set is never touched during training.
-
-```powershell
-python src/evaluate.py
-```
-
-With a specific checkpoint:
-
-```powershell
-python src/evaluate.py --checkpoint models\checkpoints\best_model.pt
-```
-
-Quick sanity check on 100 test samples:
-
-```powershell
-python src/evaluate.py --smoke
-```
+Key settings in `src/config.py`: `MAX_SEQ_LEN=150`, `FEATURE_DIM=126`, `NUM_CLASSES=500`,
+`DEFAULT_EPOCHS=30`, `DEFAULT_BATCH_SIZE=32`, `DEFAULT_LR=1e-3`, `PATIENCE=5`,
+`VAL_FRACTION=0.15`, `GRU_HIDDEN_SIZE=256`, `GRU_NUM_LAYERS=2`.
 
 ---
 
-## Configuration
-
-All hyperparameters live in `src/config.py`. Key values:
-
-| Constant | Value | Meaning |
-|---|---|---|
-| `MAX_SEQ_LEN` | 150 | Sequence length after pad/truncate |
-| `FEATURE_DIM` | 126 | Features per frame (2×21×3) |
-| `NUM_CLASSES` | 500 | ISL sign classes |
-| `DEFAULT_EPOCHS` | 30 | Max training epochs |
-| `DEFAULT_BATCH_SIZE` | 32 | Batch size (fits in 8 GB VRAM) |
-| `DEFAULT_LR` | 1e-3 | Initial learning rate |
-| `PATIENCE` | 5 | Early stopping patience |
-| `VAL_FRACTION` | 0.15 | Fraction of train data used for validation |
-| `GRU_HIDDEN_SIZE` | 256 | GRU hidden units |
-| `GRU_NUM_LAYERS` | 2 | Stacked GRU layers |
-
----
-
-## Preprocessing pipeline
-
-```
-(F, 2, 21, 3)   raw landmark array from HDF5
-      │
-      ▼  remove_empty_frames()   — drop frames where BOTH hands are zero
-      │
-      ▼  normalize_landmarks()   — wrist-centering + scale normalisation
-      │                            per hand, per frame
-      ▼  flatten_frames()        — (F', 2, 21, 3) → (F', 126)
-      │
-      ▼  pad_or_truncate()       — post-pad or front-truncate to 150 frames
-      │
-(150, 126)   feature array ready for the model
-```
-
----
-
-## Checkpointing
-
-| File | Purpose |
-|---|---|
-| `models/checkpoints/latest_checkpoint.pt` | Saved after every epoch — use for resume |
-| `models/checkpoints/best_model.pt` | Saved when val_loss improves — use for eval |
-| `models/checkpoints/label_to_id.json` | Class-label → integer mapping |
-
-Each checkpoint contains: model weights, optimizer state, scheduler state,
-epoch number, best validation loss, early-stopping counter, label mapping,
-training config, and RNG states for reproducibility.
-
-Checkpoints are written atomically (temp file → rename) so an interrupted
-save never corrupts the previous checkpoint.
-
----
-
-## Outputs
-
-| File | Content |
-|---|---|
-| `reports/training_history.csv` | epoch, train_loss, train_acc, val_loss, val_acc, lr, time |
-| `reports/evaluation_report.txt` | test loss, top-1 accuracy, classification report |
-| `reports/confusion_matrix.npy` | 500×500 confusion matrix (load with `np.load()`) |
-
----
-
----
-
-## FastAPI Inference Backend
-
-The project includes a production-grade FastAPI inference backend (`src/api.py`) for serving real-time sign predictions over HTTP.
-
-### Start the Server
-
-From the project root:
+## Tests
 
 ```powershell
-uvicorn src.api:app --host 127.0.0.1 --port 8000 --reload
+python -m pytest tests -v
 ```
-
-### Endpoints
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/` | Service status and endpoint navigation |
-| `GET` | `/health` | Hardware device info (RTX 5050 / CPU), model status, and class count |
-| `GET` | `/docs` | Interactive Swagger UI API documentation |
-| `POST` | `/predict` | Classify MediaPipe hand landmark sequence `(frames, 2, 21, 3)` |
-
-### Example Request (`POST /predict`)
-
-```json
-{
-  "landmarks": [[[[0.0, 0.0, 0.0], ...]]],
-  "top_k": 5
-}
-```
-
-### Response Format
-
-```json
-{
-  "label": "Absent",
-  "confidence": 0.9990,
-  "class_id": 0,
-  "top_k": [
-    {"label": "Absent", "confidence": 0.9990, "class_id": 0},
-    {"label": "Tape", "confidence": 0.0009, "class_id": 412}
-  ],
-  "raw_frame_count": 150,
-  "effective_seq_len": 41
-}
-```
-
----
-
----
-
-## Real-Time Webcam Sign Recognition Demo
-
-The project includes a standalone real-time webcam demo (`src/demo_webcam.py`) powered by MediaPipe Hands and the trained ISL500 GRU classifier.
-
-### Run the Webcam Demo
-
-Run directly on your GPU (default, lowest latency):
-
-```powershell
-python src/demo_webcam.py
-```
-
-Or route inference through the running FastAPI backend:
-
-```powershell
-python src/demo_webcam.py --use-api --api-url http://127.0.0.1:8000/predict
-```
-
-### Options
-
-| Flag | Default | Description |
-|---|---|---|
-| `--camera` | `0` | OpenCV video device index (try `1` if external USB webcam) |
-| `--use-api` | `False` | Send sequences to FastAPI endpoint instead of local PyTorch |
-| `--api-url` | `http://127.0.0.1:8000/predict` | Endpoint destination when `--use-api` is enabled |
-| `--checkpoint` | `best_model.pt` | Path to custom checkpoint |
-| `--max-seq-len` | `150` | Maximum length of rolling buffer (frames) |
-| `--interval` | `5` | Inference interval (frames) in continuous mode |
-
-### Controls & Keyboard Shortcuts
-
-- **`[Q]` / `[ESC]`**: Exit and release camera cleanly
-- **`[SPACE]`**: Trigger immediate prediction on current frame buffer (or start/stop clip in Manual mode)
-- **`[C]`**: Clear the rolling landmark buffer
-- **`[M]`**: Toggle between **Continuous** (auto-predict live) and **Manual Record** mode
 
 ---
 
 ## Author
 
-**Pavan2coder**  GitHub: [@Pavan2coder](https://github.com/Pavan2coder)
+**Pavan2coder** — GitHub: [@Pavan2coder](https://github.com/Pavan2coder)
 
 ## Acknowledgements
 
-- MediaPipe by Google for hand landmark detection
-- Indian Sign Language research community
-
-
----
-
-## Custom Vocabulary Extension & Hybrid Recognizer
-
-This project supports a dual-recognizer pipeline allowing custom signs and continuous phrases to be recognized alongside the existing 500-class model without altering or overwriting est_model.pt.
-
-### Target Custom Vocabulary
-- **Isolated Signs**: Bye, Sorry, HelpMe
-- **Continuous Phrases**: HowAreYou, WhereAreYou, WhatAreYouDoing, YouAreLookingBeautiful
-
-### 1. Recording Custom Signs
-Record MediaPipe landmark sequences from your webcam with quality validation:
-
-`powershell
-# Interactive recording session (select from target vocabulary):
-python src/record_custom.py --label Bye --signer signer01 --reps 10
-
-# List target custom vocabulary:
-python src/record_custom.py --list-labels
-`
-
-**Controls**:
-- [SPACE] : Start 3-second countdown & record sign
-- [S] / [ENTER] : Save valid recording
-- [R] : Discard & retry recording
-- [N] : Cycle to next label in target vocabulary
-- [1-7] : Quick-select target sign
-- [Q] / [ESC] : Exit recorder
-
-Landmarks are saved as compressed .npz archives under data/custom_raw/ with a registry CSV at data/custom_raw/custom_records.csv.
-
-### 2. Training the Custom Model
-Train a separate GRU classifier with signer-stratified splitting (to prevent signer leakage):
-
-`powershell
-# Validate dataset statistics:
-python src/train_custom.py --validate-only
-
-# Train custom classifier:
-python src/train_custom.py --epochs 30 --batch-size 16 --lr 1e-3
-`
-
-**Outputs**:
-- Model Checkpoint : models/checkpoints/custom_model.pt
-- Label Mapping    : models/checkpoints/custom_label_to_id.json
-- Training History : 
-eports/custom_training_history.csv
-- Test Metrics     : 
-eports/custom_test_metrics.json
-
-### 3. Dual / Hybrid Inference
-Run inference across both models using calibrated arbitration:
-
-`powershell
-# Run standalone hybrid prediction on a sample file:
-python src/hybrid_predict.py --path data/custom_raw/sample.npz --mode hybrid
-
-# Modes:
-#   --mode isl500 : Original 500-class model only
-#   --mode custom : Custom vocabulary model only
-#   --mode hybrid : Calibrated threshold arbitration between models
-`
-
-### 4. Real-Time Webcam Demo with Recognizer Toggle
-Launch the webcam demo with dynamic model switching:
-
-`powershell
-python src/demo_webcam.py --recognizer hybrid
-`
-
-Press **[T]** in the webcam window to cycle between [ISL500], [CUSTOM], and [HYBRID] recognizers in real time.
-
-### 5. Running the Test Suite
-
-`powershell
-python -m unittest tests/test_custom_pipeline.py -v
-`
+- MediaPipe (Google) for hand landmark detection
+- The Indian Sign Language research community
