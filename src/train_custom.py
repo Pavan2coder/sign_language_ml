@@ -347,8 +347,11 @@ class CustomLandmarkDataset(Dataset):
 
     def __getitem__(self, idx: int) -> Tuple[torch.FloatTensor, int]:
         npz_path = Path(self.paths[idx])
-        with np.load(npz_path, allow_pickle=False) as d:
-            raw_lms = d["landmarks"].astype(np.float32)
+        is_valid, reason, raw_lms, _ = validate_landmark_archive(npz_path)
+        if not is_valid or raw_lms is None:
+            raise ValueError(
+                f"Cannot preprocess invalid recording {npz_path.name}: {reason}"
+            )
 
         # Standard preprocessing: remove_empty -> normalize -> flatten -> pad/truncate
         features = preprocess_sample(raw_lms, max_seq_len=self.max_seq_len)
