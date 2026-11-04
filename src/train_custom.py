@@ -309,7 +309,7 @@ def split_custom_dataset(
 class CustomLandmarkDataset(Dataset):
     """
     Dataset loader for custom .npz landmark archives.
-    Applies standard preprocess_sample() pipeline.
+    Validates each sample before calling preprocess_sample().
     """
 
     def __init__(
@@ -317,9 +317,29 @@ class CustomLandmarkDataset(Dataset):
         df: pd.DataFrame,
         label_to_id: Dict[str, int],
         max_seq_len: int = MAX_SEQ_LEN,
+        validate: bool = True,
     ) -> None:
-        self.paths = df["file_path"].tolist()
-        self.labels = [label_to_id[lbl] for lbl in df["label"].tolist()]
+        valid_paths = []
+        valid_labels = []
+
+        for _, row in df.iterrows():
+            p = Path(row["file_path"])
+            lbl = row["label"]
+            if lbl not in label_to_id:
+                logger.warning(f"Skipping {p.name}: label '{lbl}' not found in label map")
+                continue
+
+            if validate:
+                is_valid, reason, _, _ = validate_landmark_archive(p)
+                if not is_valid:
+                    logger.warning(f"Skipping malformed or empty recording {p.name}: {reason}")
+                    continue
+
+            valid_paths.append(str(p))
+            valid_labels.append(label_to_id[lbl])
+
+        self.paths = valid_paths
+        self.labels = valid_labels
         self.max_seq_len = max_seq_len
 
     def __len__(self) -> int:
