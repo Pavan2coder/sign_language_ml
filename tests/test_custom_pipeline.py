@@ -277,6 +277,51 @@ class TestRecordingValidation(unittest.TestCase):
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    def test_discover_dataset_skips_malformed(self):
+        tmp_dir = Path(tempfile.mkdtemp())
+        try:
+            # 1 good file
+            frames = [np.ones(EXPECTED_LANDMARK_SHAPE, dtype=np.float32) * 0.2 for _ in range(10)]
+            save_recording(tmp_dir, "GoodLabel", "signer01", 1, frames, 30.0)
+
+            # 1 corrupt/empty file
+            bad_p = tmp_dir / "corrupt.npz"
+            np.savez_compressed(bad_p, landmarks=np.zeros((0, 2, 21, 3)), metadata_json="{}")
+
+            df = discover_custom_dataset(tmp_dir)
+            self.assertEqual(len(df), 1)
+            self.assertEqual(df.iloc[0]["label"], "GoodLabel")
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_load_custom_sample_validation(self):
+        tmp_dir = Path(tempfile.mkdtemp())
+        try:
+            # Test empty recording
+            empty_path = tmp_dir / "empty.npz"
+            np.savez_compressed(
+                empty_path,
+                landmarks=np.zeros((0, 2, 21, 3), dtype=np.float32),
+                metadata_json=json.dumps({"label": "Test"}),
+            )
+            with self.assertRaises(ValueError) as ctx:
+                load_custom_sample(empty_path)
+            self.assertIn("Empty recording", str(ctx.exception))
+
+            # Test invalid shape
+            bad_shape_path = tmp_dir / "bad_shape.npz"
+            np.savez_compressed(
+                bad_shape_path,
+                landmarks=np.zeros((10, 1, 10, 2), dtype=np.float32),
+                metadata_json=json.dumps({"label": "Test"}),
+            )
+            with self.assertRaises(ValueError) as ctx:
+                load_custom_sample(bad_shape_path)
+            self.assertIn("Invalid landmark shape", str(ctx.exception))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 
 class TestDatasetSplittingAndLeakage(unittest.TestCase):
     """Test signer-independent splitting and avoidance of data leakage."""
