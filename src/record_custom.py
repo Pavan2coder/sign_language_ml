@@ -628,11 +628,25 @@ def load_custom_sample(npz_path: Path) -> Tuple[np.ndarray, Dict[str, Any]]:
     Load a recorded custom sample .npz file.
     """
     with np.load(npz_path, allow_pickle=False) as data:
-        landmarks = data["landmarks"].astype(np.float32)
+        key = "landmarks" if "landmarks" in data else ("data" if "data" in data else None)
+        if key is None:
+            raise KeyError(f"Recording {npz_path.name} missing 'landmarks' key")
+        landmarks = data[key].astype(np.float32)
+        if "metadata_json" not in data:
+            raise KeyError(f"Recording {npz_path.name} missing 'metadata_json' key")
         meta_str = str(data["metadata_json"])
         meta = json.loads(meta_str)
         if "timestamps" in data:
             meta["timestamps"] = data["timestamps"].tolist()
+
+    if landmarks.ndim != 4 or landmarks.shape[1:] != EXPECTED_LANDMARK_SHAPE:
+        raise ValueError(
+            f"Invalid landmark shape {landmarks.shape} in {npz_path.name}: "
+            f"expected (F, {EXPECTED_LANDMARK_SHAPE})"
+        )
+    if landmarks.shape[0] == 0:
+        raise ValueError(f"Empty recording {npz_path.name}: landmark array contains 0 frames")
+
     return landmarks, meta
 
 
