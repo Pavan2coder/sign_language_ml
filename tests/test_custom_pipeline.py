@@ -43,6 +43,7 @@ from src.train_custom import (
     validate_dataset,
     split_custom_dataset,
     CustomLandmarkDataset,
+    validate_landmark_archive,
 )
 from src.hybrid_predict import HybridSignPredictor, CustomSignPredictor
 from src.api import app
@@ -204,6 +205,75 @@ class TestRecordingValidation(unittest.TestCase):
             bad_txt.write_text("hello")
             with self.assertRaises(ValueError):
                 load_landmark_file(bad_txt)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_save_recording_empty_error(self):
+        tmp_dir = Path(tempfile.mkdtemp())
+        try:
+            with self.assertRaises(ValueError):
+                save_recording(tmp_dir, "EmptyTest", "signer01", 1, [], 30.0)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_validate_landmark_archive(self):
+        tmp_dir = Path(tempfile.mkdtemp())
+        try:
+            # 1. Valid archive
+            valid_path = tmp_dir / "valid.npz"
+            valid_lms = np.ones((10, 2, 21, 3), dtype=np.float32)
+            meta = {"label": "Hello", "signer": "user1", "rep": 1, "frame_count": 10}
+            np.savez_compressed(valid_path, landmarks=valid_lms, metadata_json=json.dumps(meta))
+            is_valid, reason, lms, m = validate_landmark_archive(valid_path)
+            self.assertTrue(is_valid)
+            self.assertEqual(reason, "PASSED")
+            self.assertEqual(lms.shape, (10, 2, 21, 3))
+            self.assertEqual(m["label"], "Hello")
+
+            # 2. Fallback key 'data'
+            data_key_path = tmp_dir / "data_key.npz"
+            np.savez_compressed(data_key_path, data=valid_lms, metadata_json=json.dumps(meta))
+            is_valid, reason, lms, _ = validate_landmark_archive(data_key_path)
+            self.assertTrue(is_valid)
+            self.assertEqual(reason, "PASSED")
+            self.assertEqual(lms.shape, (10, 2, 21, 3))
+
+            # 3. Missing array key
+            missing_key_path = tmp_dir / "missing_key.npz"
+            np.savez_compressed(missing_key_path, something_else=np.array([1, 2, 3]), metadata_json=json.dumps(meta))
+            is_valid, reason, _, _ = validate_landmark_archive(missing_key_path)
+            self.assertFalse(is_valid)
+            self.assertIn("Missing landmark array", reason)
+
+            # 4. Invalid shape (wrong ndim or dims)
+            bad_shape_path = tmp_dir / "bad_shape.npz"
+            bad_lms = np.ones((10, 5, 5), dtype=np.float32)
+            np.savez_compressed(bad_shape_path, landmarks=bad_lms, metadata_json=json.dumps(meta))
+            is_valid, reason, _, _ = validate_landmark_archive(bad_shape_path)
+            self.assertFalse(is_valid)
+            self.assertIn("Invalid landmark dimensions", reason)
+
+            # 5. Empty archive (0 frames)
+            empty_path = tmp_dir / "empty.npz"
+            empty_lms = np.zeros((0, 2, 21, 3), dtype=np.float32)
+            np.savez_compressed(empty_path, landmarks=empty_lms, metadata_json=json.dumps(meta))
+            is_valid, reason, _, _ = validate_landmark_archive(empty_path)
+            self.assertFalse(is_valid)
+            self.assertIn("Empty recording", reason)
+
+            # 6. Missing metadata_json
+            no_meta_path = tmp_dir / "no_meta.npz"
+            np.savez_compressed(no_meta_path, landmarks=valid_lms)
+            is_valid, reason, _, _ = validate_landmark_archive(no_meta_path)
+            self.assertFalse(is_valid)
+            self.assertIn("Missing 'metadata_json'", reason)
+
+            # 7. Malformed metadata_json
+            bad_meta_path = tmp_dir / "bad_meta.npz"
+            np.savez_compressed(bad_meta_path, landmarks=valid_lms, metadata_json="{bad json")
+            is_valid, reason, _, _ = validate_landmark_archive(bad_meta_path)
+            self.assertFalse(is_valid)
+            self.assertIn("Malformed 'metadata_json'", reason)
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
