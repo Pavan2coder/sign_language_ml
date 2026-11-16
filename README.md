@@ -142,7 +142,7 @@ state, epoch, label map, config and RNG states, and are written atomically
 (temp file → rename) so an interrupted save never corrupts the previous one.
 
 Key settings in `src/config.py`: `MAX_SEQ_LEN=150`, `FEATURE_DIM=126`, `NUM_CLASSES=500`,
-`DEFAULT_EPOCHS=30`, `DEFAULT_BATCH_SIZE=32`, `DEFAULT_LR=1e-3`, `PATIENCE=5`,
+`DEFAULT_EPOCHS=30`, `DEFAULT_BATCH_SIZE=32`, `DEFAULT_LR=1e-3`, `DEFAULT_WEIGHT_DECAY=1e-4`, `PATIENCE=5`,
 `VAL_FRACTION=0.15`, `GRU_HIDDEN_SIZE=256`, `GRU_NUM_LAYERS=2`.
 
 ---
