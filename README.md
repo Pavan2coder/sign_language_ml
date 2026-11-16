@@ -27,14 +27,15 @@ From `reports/test_metrics.json` (best checkpoint, epoch 15, 17,256 test samples
 sign-lan/
 ├── data/
 │   ├── processed/                # unused placeholder (ISL data lives in D:\ISL-DATA)
-│   └── custom_raw/               # webcam recordings (.npz) + custom_records.csv
+│   ├── custom_raw/               # webcam recordings (.npz) + custom_records.csv
+│   └── custom_processed/         # processed custom data (CUSTOM_PROCESSED_DIR)
 ├── models/checkpoints/
 │   ├── best_model.pt             # best ISL500 checkpoint (by val loss)
 │   ├── latest_checkpoint.pt      # resumable checkpoint, updated every epoch
 │   ├── label_to_id.json          # ISL500 label → id
 │   ├── custom_model.pt           # custom-vocabulary model (after train_custom.py)
 │   └── custom_label_to_id.json   # custom label → id
-├── notebooks/
+├── notebooks/                    # exploration notebooks (currently empty)
 ├── reports/
 │   ├── dataset_analysis.txt
 │   ├── training_history.csv
