@@ -1,0 +1,17 @@
+{
+  "checkpoint": "C:\\Users\\sripa\\OneDrive\\Desktop\\sign-lan\\models\\checkpoints\\custom_model.pt",
+  "classes": {
+    "Bye": 0,
+    "HelpMe": 1,
+    "HowAreYou": 2,
+    "Sorry": 3,
+    "WhatAreYouDoing": 4,
+    "WhereAreYou": 5,
+    "YouAreLookingBeautiful": 6
+  },
+  "accuracy": 70.83,
+  "macro_f1": 0.4638,
+  "weighted_f1": 0.644,
+  "split_strategy": "Class-Stratified (Single/Mixed Signer)",
+  "total_samples": 129
+}
